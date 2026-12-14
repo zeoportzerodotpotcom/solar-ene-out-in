@@ -1,0 +1,246 @@
+
+/********************************************************
+ * ESP32 V2G SYSTEM
+ * BLYNK WEB + 2 RELAY + INA219 + OLED SH1106
+ ********************************************************/
+
+#define BLYNK_TEMPLATE_ID "TMPL67VMJn94B"
+#define BLYNK_TEMPLATE_NAME "New Template"
+#define BLYNK_AUTH_TOKEN "L9vhYCWnYOgOPuE4F-QnCceyH1piz851"
+
+#define BLYNK_PRINT Serial
+
+#include <WiFi.h>
+#include <BlynkSimpleEsp32.h>
+#include <Wire.h>
+#include <Adafruit_INA219.h>
+#include <U8g2lib.h>
+
+// ================= WIFI =================
+
+char ssid[] = "Xom Tro Ba Ngoc";
+char pass[] = "12345670";
+
+// ================= GPIO =================
+
+#define RELAY1 26
+#define RELAY2 27
+
+#define SDA_PIN 21
+#define SCL_PIN 22
+
+// Relay kich muc LOW
+#define RELAY_ON LOW
+#define RELAY_OFF HIGH
+
+// ================= OLED SH1106 =================
+
+U8G2_SH1106_128X64_NONAME_F_HW_I2C oled(
+  U8G2_R0,
+  U8X8_PIN_NONE
+);
+
+// ================= INA219 =================
+
+Adafruit_INA219 ina219;
+
+bool sensorOK = false;
+
+float current_mA = 0;
+float voltage_V = 0;
+float power_mW = 0;
+
+// ================= RELAY STATE =================
+
+bool relay1State = false;
+bool relay2State = false;
+
+// ================= BLYNK TIMER =================
+
+BlynkTimer timer;
+
+// ================= DIEU KHIEN RELAY =================
+
+void controlRelay() {
+
+  digitalWrite(
+    RELAY1,
+    relay1State ? RELAY_ON : RELAY_OFF
+  );
+
+  digitalWrite(
+    RELAY2,
+    relay2State ? RELAY_ON : RELAY_OFF
+  );
+}
+
+// ================= RELAY 1 - V0 =================
+
+BLYNK_WRITE(V0) {
+
+  relay1State = (param.asInt() == 1);
+
+  controlRelay();
+
+  Serial.print("RELAY 1: ");
+  Serial.println(relay1State ? "ON" : "OFF");
+}
+
+// ================= RELAY 2 - V1 =================
+
+BLYNK_WRITE(V1) {
+
+  relay2State = (param.asInt() == 1);
+
+  controlRelay();
+
+  Serial.print("RELAY 2: ");
+  Serial.println(relay2State ? "ON" : "OFF");
+}
+
+// ================= DOC INA219 =================
+
+void readSensor() {
+
+  if (!sensorOK) return;
+
+  current_mA = ina219.getCurrent_mA();
+  voltage_V = ina219.getBusVoltage_V();
+  power_mW = ina219.getPower_mW();
+}
+
+// ================= HIEN THI OLED =================
+
+void displayOLED() {
+
+  oled.clearBuffer();
+
+  oled.setFont(u8g2_font_6x10_tf);
+
+  oled.drawStr(15, 10, "ESP32 V2G SYSTEM");
+  oled.drawHLine(0, 13, 128);
+
+  oled.setCursor(0, 25);
+  oled.print("Current: ");
+
+  if (sensorOK) {
+    oled.print(current_mA, 1);
+    oled.print(" mA");
+  } else {
+    oled.print("ERROR");
+  }
+
+  oled.setCursor(0, 37);
+  oled.print("Voltage: ");
+  oled.print(voltage_V, 2);
+  oled.print(" V");
+
+  oled.setCursor(0, 49);
+  oled.print("Power: ");
+  oled.print(power_mW, 1);
+  oled.print(" mW");
+
+  oled.setCursor(0, 62);
+  oled.print("R1:");
+  oled.print(relay1State ? "ON" : "OFF");
+
+  oled.print(" R2:");
+  oled.print(relay2State ? "ON" : "OFF");
+
+  oled.sendBuffer();
+}
+
+// ================= CAP NHAT DU LIEU =================
+
+void updateSystem() {
+
+  readSensor();
+
+  displayOLED();
+
+  if (Blynk.connected() && sensorOK) {
+
+    Blynk.virtualWrite(V2, current_mA);
+    Blynk.virtualWrite(V3, voltage_V);
+    Blynk.virtualWrite(V4, power_mW);
+  }
+
+  Serial.print("Current: ");
+  Serial.print(current_mA);
+  Serial.print(" mA | Voltage: ");
+  Serial.print(voltage_V);
+  Serial.print(" V | Power: ");
+  Serial.print(power_mW);
+  Serial.println(" mW");
+}
+
+// ================= BLYNK CONNECTED =================
+
+BLYNK_CONNECTED() {
+
+  Serial.println("BLYNK CONNECTED!");
+
+  Blynk.syncVirtual(V0, V1);
+}
+
+// ================= SETUP =================
+
+void setup() {
+
+  Serial.begin(115200);
+
+  // Khoi dong relay
+  pinMode(RELAY1, OUTPUT);
+  pinMode(RELAY2, OUTPUT);
+
+  relay1State = false;
+  relay2State = false;
+
+  controlRelay();
+
+  // Khoi dong I2C
+  Wire.begin(SDA_PIN, SCL_PIN);
+
+  // Khoi dong OLED
+  oled.begin();
+
+  oled.clearBuffer();
+  oled.setFont(u8g2_font_6x10_tf);
+  oled.drawStr(15, 25, "ESP32 V2G SYSTEM");
+  oled.drawStr(25, 42, "Starting...");
+  oled.sendBuffer();
+
+  delay(1000);
+
+  // Khoi dong INA219
+  sensorOK = ina219.begin();
+
+  if (sensorOK) {
+    Serial.println("INA219 OK!");
+  } else {
+    Serial.println("INA219 NOT FOUND!");
+  }
+
+  // Ket noi WiFi va Blynk
+  Serial.println("Connecting to Blynk...");
+
+  Blynk.begin(
+    BLYNK_AUTH_TOKEN,
+    ssid,
+    pass
+  );
+
+  // Cap nhat moi 1 giay
+  timer.setInterval(1000L, updateSystem);
+
+  Serial.println("SYSTEM READY!");
+}
+
+// ================= LOOP =================
+
+void loop() {
+
+  Blynk.run();
+
+  timer.run();
+}
